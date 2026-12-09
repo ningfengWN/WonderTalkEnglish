@@ -29,6 +29,8 @@ private enum CourseScreen {
 
 struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var didLoadProfile = false
 
     private var compactPhone: Bool { horizontalSizeClass == .compact }
 
@@ -119,7 +121,20 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.light)
-        .onAppear { loadProfile() }
+        .onAppear {
+            // Reappearing after backgrounding must not reset the active player.
+            guard !didLoadProfile else { return }
+            didLoadProfile = true
+            loadProfile()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                // Background audio is for listening, not microphone recording.
+                if audio.isRecording { audio.stopRecording() }
+            } else if phase == .active {
+                audio.refreshPlaybackState()
+            }
+        }
         .sheet(isPresented: $showAccount) { accountSheet }
         .onChange(of: activeProfile) { _, _ in loadProfile() }
         .onChange(of: lessonID) { _, value in
