@@ -55,6 +55,9 @@ final class AudioStudio: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if isPlaying {
                 player.pause()
                 isPlaying = false
+                ticker?.invalidate()
+                ticker = nil
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             } else {
                 if player.currentTime >= player.duration - 0.05 { player.currentTime = 0 }
                 do {
@@ -148,6 +151,29 @@ final class AudioStudio: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    /// Refresh UI after returning from the background without restarting audio.
+    func refreshPlaybackState() {
+        guard let player else { return }
+        if let clipEnd, player.currentTime >= clipEnd {
+            stopPlayback()
+            return
+        }
+        if player.isPlaying {
+            currentTime = player.currentTime
+            isPlaying = true
+            startTicker()
+        } else {
+            isPlaying = false
+            ticker?.invalidate()
+            ticker = nil
+            // Preserve the completed-track display; AVAudioPlayer may reset
+            // its currentTime after the end-of-file delegate callback.
+            if currentTime < duration {
+                currentTime = player.currentTime
+            }
+        }
+    }
+
     func setSpeed(_ speed: Float) {
         player?.enableRate = true
         player?.rate = speed
@@ -170,11 +196,14 @@ final class AudioStudio: NSObject, ObservableObject, AVAudioPlayerDelegate {
         currentTime = 0
         duration = 0
         currentKey = nil
+        if !isRecording {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func startTicker() {
         ticker?.invalidate()
-        ticker = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let player = self.player else { return }
                 self.currentTime = player.currentTime
@@ -183,6 +212,8 @@ final class AudioStudio: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
             }
         }
+        ticker = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -192,6 +223,9 @@ final class AudioStudio: NSObject, ObservableObject, AVAudioPlayerDelegate {
             self.currentTime = self.duration
             self.ticker?.invalidate()
             self.ticker = nil
+            if !self.isRecording {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
         }
     }
 
@@ -253,9 +287,13 @@ final class AudioStudio: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func stopRecording() {
+        guard recorder != nil || isRecording else { return }
         recorder?.stop()
         recorder = nil
         isRecording = false
+        if !isPlaying {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     func playRecording(lessonID: String, sentenceIndex: Int) {
